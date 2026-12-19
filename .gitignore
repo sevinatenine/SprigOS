@@ -1,0 +1,5 @@
+private
+.DS_Store
+*/.DS_Store
+build/*
+tests/preview/*

@@ -1,0 +1,41 @@
+; I2S transmitter for the Sprig's MAX98357A amplifier (Philips I2S, 16-bit slots, 32 BCLK per frame).
+;
+; Side-set pins (2): bit0 = BCLK (base pin), bit1 = LRCLK (base pin + 1).
+; OUT pin (1): DIN.   Two PIO cycles per BCLK, so run the state machine at 64 x sample-rate.
+; FIFO word = [left:16][right:16], MSB first.  LRCLK leads the data by one BCLK (I2S).
+.program sprig_i2s
+.side_set 2
+
+.wrap_target
+bit_left:                       ; slots 0..13  (LRCLK low), x = 13 on entry
+    out pins, 1        side 0b00
+    jmp x-- bit_left   side 0b01
+    out pins, 1        side 0b00    ; slot 14 (LRCLK low)
+    set x, 14          side 0b01
+bit_right:                      ; slots 15..29 (LRCLK high)
+    out pins, 1        side 0b10
+    jmp x-- bit_right  side 0b11
+    out pins, 1        side 0b10    ; slot 30 (LRCLK high)
+    nop                side 0b11
+    out pins, 1        side 0b00    ; slot 31 (LRCLK low, last right bit)
+    set x, 13          side 0b01
+.wrap
+
+% c-sdk {
+static inline void sprig_i2s_init(PIO pio, uint sm, uint offset, uint data_pin, uint bclk_pin, float clkdiv) {
+    pio_gpio_init(pio, data_pin);
+    pio_gpio_init(pio, bclk_pin);
+    pio_gpio_init(pio, bclk_pin + 1);
+    pio_sm_set_consecutive_pindirs(pio, sm, data_pin, 1, true);
+    pio_sm_set_consecutive_pindirs(pio, sm, bclk_pin, 2, true);
+
+    pio_sm_config c = sprig_i2s_program_get_default_config(offset);
+    sm_config_set_out_pins(&c, data_pin, 1);
+    sm_config_set_sideset_pins(&c, bclk_pin);
+    sm_config_set_out_shift(&c, false, true, 32); /* shift left (MSB first), autopull at 32 bits */
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    sm_config_set_clkdiv(&c, clkdiv);
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_exec(pio, sm, pio_encode_set(pio_x, 13)); /* loop counter for the first frame */
+}
+%}
